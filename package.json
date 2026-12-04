@@ -1,0 +1,39 @@
+{
+  "name": "phantom",
+  "version": "0.1.0",
+  "description": "Finds dependencies in AI-written code that don't exist, were registered last week, or are one letter off from the package you meant.",
+  "type": "module",
+  "bin": {
+    "phantom": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "data"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/cli.js",
+    "test": "npm run build && node --test dist/__tests__/*.test.js"
+  },
+  "keywords": [
+    "ai",
+    "security",
+    "supply-chain",
+    "slopsquatting",
+    "dependencies",
+    "cli",
+    "developer-tools"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.5.0",
+    "typescript": "^7.0.2"
+  }
+}
