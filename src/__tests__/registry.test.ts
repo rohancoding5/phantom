@@ -25,6 +25,8 @@ test("lookupNpm reads age, downloads, source link and install scripts", async ()
     weeklyDownloads: 7,
     hasRepository: false,
     hasInstallScript: true,
+    removedForSecurity: false,
+    deprecated: null,
   });
   assert.equal(calls[0], "https://registry.npmjs.org/@acme%2Fwidget");
 });
@@ -74,4 +76,37 @@ test("mapWithLimit keeps results in order and never runs more than the limit at 
   });
   assert.deepEqual(results, [50, 11, 42, 23, 34]);
   assert.equal(peak, 2);
+});
+
+test("lookupNpm spots the placeholder npm leaves after taking down malware", async () => {
+  const { fetcher } = fakeFetcher({
+    "https://registry.npmjs.org/evil-helper": {
+      time: { created: "2026-10-01T00:00:00.000Z" },
+      "dist-tags": { latest: "0.0.1-security" },
+      versions: { "0.0.1-security": { repository: "npm/security-holder" } },
+    },
+  });
+  const info = await lookupNpm("evil-helper", fetcher);
+  assert.equal(info.removedForSecurity, true);
+});
+
+test("lookupNpm reads the deprecation message off the latest version", async () => {
+  const { fetcher } = fakeFetcher({
+    "https://registry.npmjs.org/request": {
+      time: { created: "2011-01-01T00:00:00.000Z" },
+      "dist-tags": { latest: "2.88.2" },
+      versions: { "2.88.2": { deprecated: "request has been deprecated" } },
+    },
+  });
+  assert.equal((await lookupNpm("request", fetcher)).deprecated, "request has been deprecated");
+});
+
+test("lookupPypi treats a fully yanked latest release as deprecated", async () => {
+  const { fetcher } = fakeFetcher({
+    "https://pypi.org/pypi/pulled-pkg/json": {
+      info: { version: "2.0.0", yanked_reason: "broken build" },
+      releases: { "2.0.0": [{ upload_time_iso_8601: "2024-01-01T00:00:00Z", yanked: true }] },
+    },
+  });
+  assert.equal((await lookupPypi("pulled-pkg", fetcher)).deprecated, "broken build");
 });

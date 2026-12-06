@@ -60,6 +60,8 @@ export async function lookupNpm(name: string, fetcher: Fetcher): Promise<Package
   const latest = record(record(doc.body.versions)[typeof latestTag === "string" ? latestTag : ""]);
   const scripts = record(latest.scripts);
   const unpublished = Boolean(time.unpublished) && !latestTag;
+  const removedForSecurity = typeof latestTag === "string" && /-security$/.test(latestTag);
+  const deprecated = typeof latest.deprecated === "string" && latest.deprecated.trim() ? latest.deprecated.trim() : null;
 
   let weeklyDownloads: number | null = null;
   try {
@@ -75,6 +77,8 @@ export async function lookupNpm(name: string, fetcher: Fetcher): Promise<Package
     weeklyDownloads,
     hasRepository: looksLikeRepo(doc.body.repository) || looksLikeRepo(latest.repository),
     hasInstallScript: ["preinstall", "install", "postinstall"].some((hook) => typeof scripts[hook] === "string"),
+    removedForSecurity,
+    deprecated,
   };
 }
 
@@ -95,6 +99,10 @@ export async function lookupPypi(name: string, fetcher: Fetcher): Promise<Packag
     }
   }
 
+  const latestFiles = typeof info.version === "string" ? record(doc.body.releases)[info.version] : null;
+  const allYanked = Array.isArray(latestFiles) && latestFiles.length > 0 && latestFiles.every((file) => record(file).yanked === true);
+  const yankedReason = typeof info.yanked_reason === "string" && info.yanked_reason ? info.yanked_reason : "every file of the latest release was pulled";
+
   const urls = [info.home_page, info.project_url, ...Object.values(record(info.project_urls))];
 
   let weeklyDownloads: number | null = null;
@@ -112,6 +120,8 @@ export async function lookupPypi(name: string, fetcher: Fetcher): Promise<Packag
     weeklyDownloads,
     hasRepository: urls.some((url) => typeof url === "string" && /github|gitlab|bitbucket|codeberg|sr\.ht/i.test(url)),
     hasInstallScript: false,
+    removedForSecurity: false,
+    deprecated: allYanked ? yankedReason : null,
   };
 }
 

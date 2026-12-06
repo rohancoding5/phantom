@@ -1,6 +1,6 @@
 {
   "name": "phantom",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Finds dependencies in AI-written code that don't exist, were registered last week, or are one letter off from the package you meant.",
   "type": "module",
   "bin": {

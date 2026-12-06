@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { isAllowed, readAllowList, type AllowList } from "./allow.js";
 import { apiFindings, findTsc, parseTscOutput, runTsc } from "./apis.js";
 import { listProjectFiles } from "./files.js";
 import { collectImports, readTsconfigAliases } from "./imports.js";
@@ -23,6 +24,7 @@ export interface ScanOptions {
   tscPath: string | null;
   registry?: RegistryOptions;
   now?: Date;
+  allowList?: AllowList;
 }
 
 const NEW_PACKAGE_DAYS = 30;
@@ -50,7 +52,7 @@ function daysOld(createdAt: string | null, now: Date): number | null {
   return Math.floor((now.getTime() - created) / 86_400_000);
 }
 
-export function assess(dep: Dependency, info: PackageInfo | null, now: Date): Finding[] {
+export function assess(dep: Dependency, info: PackageInfo | null, now: Date, privatePypiIndex = false): Finding[] {
   const findings: Finding[] = [];
   const add = (severity: Severity, rule: string, detail: string) =>
     findings.push({ package: dep.name, ecosystem: dep.ecosystem, severity, rule, detail, where: dep.where });
@@ -71,7 +73,17 @@ export function assess(dep: Dependency, info: PackageInfo | null, now: Date): Fi
     const lead = dep.declared
       ? `nothing called ${dep.name} exists on ${registry}. Installing it fails today, and anyone can register the name tomorrow.`
       : `${importLabel(dep)} is imported but nothing by that name exists on ${registry}.`;
+    if (dep.ecosystem === "pypi" && privatePypiIndex) {
+      hints.push("you also install from a private index, so it may be hosted there. If it is, add it to .phantomrc.json.");
+      add("medium", "does-not-exist", [lead, ...hints].join(" "));
+      return findings;
+    }
     add(dep.declared ? "high" : dep.ecosystem === "pypi" ? "medium" : "high", "does-not-exist", [lead, ...hints].join(" "));
+    return findings;
+  }
+
+  if (info?.removedForSecurity) {
+    add("high", "removed-as-malware", `npm took ${dep.name} down and left an empty placeholder in its place. That is what npm does when a package is caught doing something malicious. Remove it, and check any machine that installed it.`);
     return findings;
   }
 
@@ -95,6 +107,13 @@ export function assess(dep: Dependency, info: PackageInfo | null, now: Date): Fi
   }
 
   if (!info) return findings;
+
+  if (info.deprecated) {
+    const message = info.deprecated.length > 160 ? info.deprecated.slice(0, 157) + "..." : info.deprecated;
+    const rule = dep.ecosystem === "pypi" ? "yanked" : "deprecated";
+    const lead = dep.ecosystem === "pypi" ? `the latest release of ${dep.name} was yanked from PyPI` : `the author of ${dep.name} marked it deprecated`;
+    add("medium", rule, `${lead}: "${message}". AI tools learned from old code, so they still suggest packages like this.`);
+  }
 
   if (info.hasInstallScript && (isNew || isQuiet)) {
     add("high", "install-script", `${dep.name} runs a script when it is installed, and it is ${isNew ? "brand new" : "barely used"}. That is the usual shape of a malicious package.`);
@@ -124,6 +143,7 @@ export async function scan(target: string, options: ScanOptions): Promise<ScanRe
   const notes: string[] = [];
   const { files, localNames } = await listProjectFiles(root);
   const manifests = await readManifests(root, files);
+  const allowList: AllowList = options.allowList ?? (await readAllowList(root, files));
 
   const tsconfigText = await readFile(join(root, "tsconfig.json"), "utf8").catch(() => null);
   const aliases = tsconfigText ? readTsconfigAliases(tsconfigText) : [];
@@ -184,6 +204,17 @@ export async function scan(target: string, options: ScanOptions): Promise<ScanRe
     });
   }
 
+  let skipped = 0;
+  for (const [id, dep] of deps) {
+    if (isAllowed(dep.name, dep.ecosystem, allowList)) {
+      deps.delete(id);
+      skipped++;
+    }
+  }
+  if (skipped) notes.push(`skipped ${skipped} private package${skipped === 1 ? "" : "s"} from .phantomrc.json or .npmrc.`);
+  const allowedNames = new Set(undeclared.filter((f) => isAllowed(f.package, f.ecosystem, allowList)).map((f) => key(f.package, f.ecosystem)));
+  const stillUndeclared = undeclared.filter((f) => !allowedNames.has(key(f.package, f.ecosystem)));
+
   const list = [...deps.values()];
   let infos: (PackageInfo | null)[] = list.map(() => null);
 
@@ -204,8 +235,8 @@ export async function scan(target: string, options: ScanOptions): Promise<ScanRe
     if (failures) notes.push(`couldn't reach the registry for ${failures} package${failures === 1 ? "" : "s"}, those only got name checks.`);
   }
 
-  const findings: Finding[] = [...undeclared];
-  list.forEach((dep, index) => findings.push(...assess(dep, infos[index], now)));
+  const findings: Finding[] = [...stillUndeclared];
+  list.forEach((dep, index) => findings.push(...assess(dep, infos[index], now, allowList.privatePypiIndex)));
 
   if (options.checkApis && tsconfigText !== null) {
     const tsc = await findTsc(root, options.tscPath);

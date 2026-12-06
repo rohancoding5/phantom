@@ -16,6 +16,8 @@ export interface PackageInfo {
   weeklyDownloads: number | null;
   hasRepository: boolean;
   hasInstallScript: boolean;
+  removedForSecurity?: boolean;
+  deprecated?: string | null;
 }
 
 export interface Finding {

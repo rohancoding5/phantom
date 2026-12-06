@@ -61,6 +61,60 @@ phantom reads every `package.json`, `requirements*.txt` and `pyproject.toml` in 
 
 It exits with 1 when it finds something high, so you can drop it into CI before `npm install` runs.
 
+### Check a package before you install it
+
+```bash
+phantom check expresss pypi:reqeusts
+phantom check fastapi-magic --pypi
+```
+
+Names are npm unless you pass `--pypi` or write them as `pypi:name`.
+
+### Stop your agent from installing it
+
+Scanning after the fact is good. Never installing the package is better. `phantom hook` plugs into Claude Code as a PreToolUse hook. Whenever the agent runs `npm install`, `pnpm add`, `yarn add`, `bun add`, `npx`, `pip install`, `uv add`, `poetry add` or `pipx install`, phantom checks the packages first. Anything high gets blocked, and Claude is told why. Anything medium gets put to you before it runs. Everything else goes through without a pause.
+
+Add this to `.claude/settings.json` in your project, or to `~/.claude/settings.json` for every project:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "phantom hook" }]
+      }
+    ]
+  }
+}
+```
+
+If you haven't linked phantom globally, use the full path instead, like `node /path/to/phantom/dist/cli.js hook`. If the registry can't be reached, the hook lets the command through rather than getting in your way.
+
+### Private packages
+
+Anything under a scope that your `.npmrc` sends to a private registry is skipped on its own. For everything else, put a `.phantomrc.json` in the project:
+
+```json
+{
+  "allow": ["internal-*", "@acme/*", "pypi:acme-billing"]
+}
+```
+
+`*` matches anything, and an `npm:` or `pypi:` prefix limits a name to one registry. If your requirements use `--index-url` or `--extra-index-url`, or your `pyproject.toml` lists a uv index or a Poetry source, phantom knows you have a private PyPI too. Missing Python packages then come out as medium, not high.
+
+### GitHub code scanning
+
+`--sarif` prints SARIF, so findings show up on the pull request next to the line that caused them:
+
+```yaml
+- run: node phantom/dist/cli.js . --sarif > phantom.sarif
+  continue-on-error: true
+- uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: phantom.sarif
+```
+
 ### Options
 
 ```
@@ -71,7 +125,11 @@ It exits with 1 when it finds something high, so you can drop it into CI before 
 --semantic      ask Claude to look over anything flagged, needs ANTHROPIC_API_KEY
 --strict        exit with 1 on any finding, not only high ones
 --json          print JSON instead of the report
+--sarif         print SARIF, for GitHub code scanning
 --help          show this message
+
+phantom check <package...> [--pypi] [--json] [--offline]
+phantom hook
 ```
 
 ## What it checks
@@ -81,6 +139,8 @@ It exits with 1 when it finds something high, so you can drop it into CI before 
 - **Glued names.** A popular name stuck onto part of another one, like `react-codeshift`. This is how AI tools tend to invent names.
 - **New and quiet packages.** First published in the last 30 days, under 50 downloads a week, or no link to any source code.
 - **Install scripts.** A new or barely used package that runs code the moment you install it.
+- **Packages npm took down.** When npm removes a package for malware, it leaves an empty `0.0.1-security` version behind. phantom reads that as a sign the package did something bad.
+- **Deprecated and yanked packages.** The author marked it deprecated, or every file of the latest PyPI release was pulled. Models learned from old code, so they still reach for these.
 - **Undeclared imports.** Code that imports a package your manifest never lists. For Python it knows the usual mismatches, like `yaml` coming from `pyyaml` and `cv2` from `opencv-python`, and it skips the standard library and your own modules.
 - **Made-up exports.** If the project has a `tsconfig.json` and TypeScript installed, phantom runs your own `tsc` and keeps only the errors where code uses something a package doesn't export, like `import { magicSort } from "lodash"`.
 
@@ -88,7 +148,9 @@ With `--semantic`, everything flagged goes to Claude along with the lines of cod
 
 ## Known limitations
 
-- Private registries and internal packages will show up as "does not exist". `--semantic` usually spots those as fine, but there's no allowlist yet.
+- Private packages outside an `.npmrc` scope still need to go in `.phantomrc.json`, or they show up as "does not exist".
+- The hook reads install commands with patterns. A package installed through a script, a Makefile or a lockfile the agent wrote by hand won't be seen until the next scan.
+- The deprecation check only runs on packages outside the top 5,000, so a well known deprecated package like `request` isn't flagged.
 - PyPI download numbers come from pypistats.org, which is sometimes slow or rate limited. When it doesn't answer, phantom skips the download check for that package and keeps going.
 - Import detection reads the code with patterns, not a full parser. It skips comments, strings and regexes, but unusual setups like custom module loaders can slip past.
 - The popular package lists are a snapshot. A package that got popular recently may get looked up when it didn't need to be. That costs a request, not a false alarm.

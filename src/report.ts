@@ -6,7 +6,7 @@ const MAX_LOCATIONS = 4;
 export function renderResult(result: ScanResult): string {
   const lines: string[] = [];
   const count = result.findings.length;
-  lines.push(`phantom checked ${result.checked} package${result.checked === 1 ? "" : "s"} in ${result.root}`);
+  lines.push(`phantom checked ${result.checked} package${result.checked === 1 ? "" : "s"}${result.root ? ` in ${result.root}` : ""}`);
   lines.push("");
 
   for (const note of result.notes) lines.push(`note: ${note}`);

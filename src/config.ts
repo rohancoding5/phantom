@@ -1,6 +1,7 @@
 export interface Options {
   path: string;
   json: boolean;
+  sarif: boolean;
   offline: boolean;
   semantic: boolean;
   strict: boolean;
@@ -9,6 +10,8 @@ export interface Options {
 }
 
 export const HELP = `phantom [path] [options]
+phantom check <package...> [--pypi] [--json]
+phantom hook
 
 checks a project for dependencies an AI assistant may have made up:
 packages that don't exist, packages registered a few days ago,
@@ -22,12 +25,21 @@ and functions the installed package doesn't export.
   --semantic      ask Claude to look over anything flagged, needs ANTHROPIC_API_KEY
   --strict        exit with 1 on any finding, not only high ones
   --json          print JSON instead of the report
+  --sarif         print SARIF, for GitHub code scanning
   --help          show this message
+
+check looks up packages before you install them. Names are npm unless you pass
+--pypi, or write them as pypi:name.
+
+hook reads a Claude Code PreToolUse event on stdin. When the agent runs npm, pnpm,
+yarn, bun, npx, pip, uv, poetry or pipx to install something, phantom checks the
+packages first, blocks anything high and asks you about anything medium.
 
 examples:
   phantom
   phantom ./my-app --strict
   phantom . --json > phantom.json
+  phantom check expresss pypi:reqeusts
 `;
 
 export function parseArgs(argv: string[]): Options | null {
@@ -36,6 +48,7 @@ export function parseArgs(argv: string[]): Options | null {
   const options: Options = {
     path: ".",
     json: false,
+    sarif: false,
     offline: false,
     semantic: false,
     strict: false,
@@ -47,6 +60,7 @@ export function parseArgs(argv: string[]): Options | null {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--json") options.json = true;
+    else if (arg === "--sarif") options.sarif = true;
     else if (arg === "--offline") options.offline = true;
     else if (arg === "--semantic") options.semantic = true;
     else if (arg === "--strict") options.strict = true;
@@ -67,4 +81,24 @@ export function parseArgs(argv: string[]): Options | null {
   }
 
   return options;
+}
+
+export interface CheckArgs {
+  packages: { name: string; ecosystem: "npm" | "pypi" }[];
+  json: boolean;
+  offline: boolean;
+}
+
+export function parseCheckArgs(argv: string[]): CheckArgs {
+  const pypi = argv.includes("--pypi");
+  const args: CheckArgs = { packages: [], json: argv.includes("--json"), offline: argv.includes("--offline") };
+  for (const arg of argv) {
+    if (arg === "--pypi" || arg === "--json" || arg === "--offline") continue;
+    if (arg.startsWith("-")) throw new Error(`unknown flag "${arg}" for check, try --help`);
+    const prefixed = arg.match(/^(npm|pypi):(.+)$/);
+    if (prefixed) args.packages.push({ name: prefixed[2], ecosystem: prefixed[1] as "npm" | "pypi" });
+    else args.packages.push({ name: arg, ecosystem: pypi ? "pypi" : "npm" });
+  }
+  if (args.packages.length === 0) throw new Error("check needs at least one package name");
+  return args;
 }
